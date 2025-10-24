@@ -1,0 +1,697 @@
+// Prisma Schema for MultiShop Deliver
+// Comprehensive database schema for multi-store grocery delivery platform
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// USER MANAGEMENT
+// ============================================
+
+enum UserRole {
+  CLIENT
+  SHOPPER
+  DRIVER
+  ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+  INACTIVE
+}
+
+model User {
+  id                String      @id @default(cuid())
+  email             String      @unique
+  password          String
+  firstName         String
+  lastName          String
+  phone             String
+  role              UserRole    @default(CLIENT)
+  status            UserStatus  @default(ACTIVE)
+  emailVerified     Boolean     @default(false)
+  phoneVerified     Boolean     @default(false)
+
+  // Address information
+  address           String?
+  city              String?
+  postalCode        String?
+  latitude          Float?
+  longitude         Float?
+  deliveryInstructions String?
+
+  // User preferences
+  preferences       UserPreference?
+
+  // Financial
+  stripeCustomerId  String?     @unique
+  credits           Float       @default(0) // For referral credits
+
+  // Referral system
+  referralCode      String      @unique
+  referredBy        String?
+  referrals         Referral[]  @relation("ReferrerUser")
+  receivedReferrals Referral[]  @relation("ReferredUser")
+
+  // Premium subscription
+  isPremium         Boolean     @default(false)
+  premiumUntil      DateTime?
+  subscriptionId    String?
+
+  // Relations
+  carts             Cart[]
+  orders            Order[]
+  favoriteProducts  FavoriteProduct[]
+  notifications     Notification[]
+  reviews           Review[]
+
+  // For shoppers/drivers
+  shopperProfile    ShopperProfile?
+  deliveries        Delivery[]
+
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+
+  @@index([email])
+  @@index([referralCode])
+  @@index([role])
+}
+
+model UserPreference {
+  id                    String   @id @default(cuid())
+  userId                String   @unique
+  user                  User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Dietary preferences
+  isBio                 Boolean  @default(false)
+  isVegan               Boolean  @default(false)
+  isVegetarian          Boolean  @default(false)
+  isGlutenFree          Boolean  @default(false)
+  isLactoseFree         Boolean  @default(false)
+  isLocal               Boolean  @default(false)
+
+  // Shopping preferences
+  autoReplaceUnavailable Boolean @default(true)
+  autoReplacePromo       Boolean @default(true)
+  preferredBrands        String[] // Array of brand names
+  maxStores              Int      @default(3)
+
+  // Notification preferences
+  emailNotifications     Boolean  @default(true)
+  smsNotifications       Boolean  @default(true)
+  pushNotifications      Boolean  @default(true)
+  promoAlerts            Boolean  @default(true)
+
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+}
+
+model ShopperProfile {
+  id                String   @id @default(cuid())
+  userId            String   @unique
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Shopper details
+  isApproved        Boolean  @default(false)
+  rating            Float    @default(0)
+  completedOrders   Int      @default(0)
+
+  // Vehicle info
+  hasVehicle        Boolean  @default(false)
+  vehicleType       String?  // car, bike, scooter
+
+  // Availability
+  isAvailable       Boolean  @default(false)
+  maxRadius         Float    @default(10) // km
+
+  // Equipment
+  hasInsulatedBags  Boolean  @default(false)
+  hasCoolers        Boolean  @default(false)
+
+  // Financial
+  stripeAccountId   String?
+  totalEarnings     Float    @default(0)
+
+  // Documents
+  idCardVerified    Boolean  @default(false)
+  bankAccountVerified Boolean @default(false)
+
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+}
+
+// ============================================
+// REFERRAL SYSTEM
+// ============================================
+
+model Referral {
+  id                String   @id @default(cuid())
+  referrerId        String
+  referrer          User     @relation("ReferrerUser", fields: [referrerId], references: [id])
+  referredId        String
+  referred          User     @relation("ReferredUser", fields: [referredId], references: [id])
+
+  creditAmount      Float    @default(5) // €5 for both
+  isRedeemed        Boolean  @default(false)
+  redeemedAt        DateTime?
+
+  createdAt         DateTime @default(now())
+
+  @@unique([referrerId, referredId])
+  @@index([referrerId])
+  @@index([referredId])
+}
+
+// ============================================
+// STORES & PRODUCTS
+// ============================================
+
+model Store {
+  id                String           @id @default(cuid())
+  name              String
+  slug              String           @unique
+  logo              String
+  description       String?
+
+  // Store details
+  hasCollectService Boolean          @default(false) // Collect&Go, Drive, etc.
+  collectFee        Float?
+
+  // Contact
+  website           String?
+  phone             String?
+
+  // Relations
+  storeLocations    StoreLocation[]
+  productPrices     ProductPrice[]
+  promotions        Promotion[]
+
+  isActive          Boolean          @default(true)
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  @@index([slug])
+}
+
+model StoreLocation {
+  id                String   @id @default(cuid())
+  storeId           String
+  store             Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  name              String
+  address           String
+  city              String
+  postalCode        String
+  latitude          Float
+  longitude         Float
+
+  openingHours      Json? // {monday: {open: "08:00", close: "20:00"}, ...}
+
+  isActive          Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([storeId])
+  @@index([city])
+  @@index([postalCode])
+}
+
+enum ProductCategory {
+  MEAT
+  FISH
+  FRUITS_VEGETABLES
+  DAIRY
+  BAKERY
+  FROZEN
+  GROCERY
+  BEVERAGES
+  SNACKS
+  HYGIENE
+  HOUSEHOLD
+  BABY
+  PETS
+  BIO
+  OTHER
+}
+
+model Product {
+  id                String           @id @default(cuid())
+  name              String
+  description       String?
+  brand             String?
+  category          ProductCategory
+  subCategory       String?
+
+  // Product details
+  imageUrl          String?
+  barcode           String?          @unique
+  unit              String           @default("piece") // kg, l, piece, etc.
+  weight            Float?           // in grams or ml
+
+  // Nutritional info (optional)
+  calories          Float?
+  nutritionInfo     Json?
+
+  // Tags for filtering
+  isBio             Boolean          @default(false)
+  isVegan           Boolean          @default(false)
+  isVegetarian      Boolean          @default(false)
+  isGlutenFree      Boolean          @default(false)
+  isLactoseFree     Boolean          @default(false)
+  isLocal           Boolean          @default(false)
+
+  // Relations
+  prices            ProductPrice[]
+  promotions        Promotion[]
+  cartItems         CartItem[]
+  orderItems        OrderItem[]
+  favoriteProducts  FavoriteProduct[]
+
+  isActive          Boolean          @default(true)
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  @@index([category])
+  @@index([brand])
+  @@index([barcode])
+  @@index([isBio, isVegan, isVegetarian])
+}
+
+model ProductPrice {
+  id                String   @id @default(cuid())
+  productId         String
+  product           Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  storeId           String
+  store             Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  price             Float
+  pricePerUnit      Float? // price per kg, liter, etc.
+  currency          String   @default("EUR")
+
+  // Stock
+  inStock           Boolean  @default(true)
+  stockLevel        Int?     // if available
+
+  validFrom         DateTime @default(now())
+  validUntil        DateTime?
+
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@unique([productId, storeId])
+  @@index([productId])
+  @@index([storeId])
+  @@index([price])
+}
+
+model Promotion {
+  id                String   @id @default(cuid())
+  productId         String
+  product           Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  storeId           String
+  store             Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  title             String
+  description       String?
+  discountType      String   // PERCENTAGE, FIXED, BUY_X_GET_Y
+  discountValue     Float    // 20 for 20%, or 5 for 5 EUR off
+
+  // For "Buy X Get Y" promotions
+  buyQuantity       Int?
+  getQuantity       Int?
+
+  validFrom         DateTime
+  validUntil        DateTime
+
+  isActive          Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([productId])
+  @@index([storeId])
+  @@index([validFrom, validUntil])
+}
+
+model FavoriteProduct {
+  id                String   @id @default(cuid())
+  userId            String
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  productId         String
+  product           Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  createdAt         DateTime @default(now())
+
+  @@unique([userId, productId])
+  @@index([userId])
+}
+
+// ============================================
+// CART & ORDERS
+// ============================================
+
+model Cart {
+  id                String     @id @default(cuid())
+  userId            String
+  user              User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  items             CartItem[]
+
+  // Cart optimization
+  isOptimized       Boolean    @default(false)
+  totalSavings      Float      @default(0)
+
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+
+  @@index([userId])
+}
+
+model CartItem {
+  id                String   @id @default(cuid())
+  cartId            String
+  cart              Cart     @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  productId         String
+  product           Product  @relation(fields: [productId], references: [id])
+
+  quantity          Int
+  selectedStoreId   String?  // Manually selected store or auto-optimized
+
+  // Price at time of adding to cart
+  priceAtAdd        Float
+
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@unique([cartId, productId])
+  @@index([cartId])
+}
+
+enum OrderStatus {
+  PENDING_PAYMENT
+  PAID
+  ASSIGNED
+  SHOPPING
+  READY
+  IN_DELIVERY
+  DELIVERED
+  CANCELLED
+  REFUNDED
+}
+
+model Order {
+  id                String       @id @default(cuid())
+  orderNumber       String       @unique
+  userId            String
+  user              User         @relation(fields: [userId], references: [id])
+
+  status            OrderStatus  @default(PENDING_PAYMENT)
+
+  // Pricing
+  subtotal          Float        // Sum of all products
+  deliveryFee       Float
+  serviceFee        Float        // Platform commission
+  multiStoreFee     Float        @default(0) // Extra fee for 4+ stores
+  discount          Float        @default(0)
+  total             Float
+  totalSavings      Float        @default(0) // vs shopping at single store
+
+  // Deposit
+  securityDeposit   Float        @default(0) // 10% deposit
+  finalAmount       Float?       // Actual amount after shopping
+  refundedDeposit   Float?
+
+  // Payment
+  stripePaymentId   String?
+  paidAt            DateTime?
+
+  // Delivery
+  deliveryAddress   String
+  deliveryCity      String
+  deliveryPostalCode String
+  deliveryLatitude  Float
+  deliveryLongitude Float
+  deliveryInstructions String?
+
+  deliveryTimeSlot  String       // e.g., "17:00-18:30"
+  deliveryDate      DateTime
+
+  // Preferences
+  allowSubstitutions Boolean     @default(true)
+  allowPromoSubstitutions Boolean @default(true)
+
+  // Items & delivery
+  items             OrderItem[]
+  delivery          Delivery?
+
+  // Store count
+  numberOfStores    Int          @default(1)
+  storeNames        String[]     // ["Colruyt", "Aldi"]
+
+  // Notes
+  customerNotes     String?
+  internalNotes     String?
+
+  cancelledAt       DateTime?
+  cancelReason      String?
+
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+
+  @@index([userId])
+  @@index([status])
+  @@index([orderNumber])
+  @@index([deliveryDate])
+}
+
+model OrderItem {
+  id                String   @id @default(cuid())
+  orderId           String
+  order             Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId         String
+  product           Product  @relation(fields: [productId], references: [id])
+
+  quantity          Int
+  storeId           String   // Which store to buy from
+  storeName         String
+
+  // Pricing at order time
+  unitPrice         Float
+  totalPrice        Float
+  originalPrice     Float?   // Price at most expensive store for comparison
+  savings           Float    @default(0)
+
+  // Promotions applied
+  hasPromotion      Boolean  @default(false)
+  promotionDetails  String?
+
+  // Substitution
+  isSubstituted     Boolean  @default(false)
+  substitutedWith   String?  // Product name if substituted
+  substitutePrice   Float?
+
+  // QR code for bag tracking
+  bagQrCode         String?
+  scannedAt         DateTime?
+
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([orderId])
+  @@index([productId])
+}
+
+// ============================================
+// DELIVERY & LOGISTICS
+// ============================================
+
+enum DeliveryStatus {
+  PENDING
+  ASSIGNED
+  SHOPPING
+  COLLECTED
+  IN_TRANSIT
+  DELIVERED
+  FAILED
+}
+
+model Delivery {
+  id                String         @id @default(cuid())
+  orderId           String         @unique
+  order             Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  // Driver/Shopper assignment
+  shopperId         String?
+  shopper           User?          @relation(fields: [shopperId], references: [id])
+
+  status            DeliveryStatus @default(PENDING)
+
+  // Route optimization
+  route             DeliveryRoute?
+
+  // Timing
+  assignedAt        DateTime?
+  shoppingStartedAt DateTime?
+  shoppingCompletedAt DateTime?
+  pickupTime        DateTime?
+  deliveryStartedAt DateTime?
+  deliveredAt       DateTime?
+
+  // Delivery details
+  deliveryProof     String?        // Photo or signature
+  receiverName      String?
+  receiverSignature String?
+  deliveryCode      String?        // Code to confirm delivery
+
+  // Shopper compensation
+  compensation      Float?
+  baseCompensation  Float?         // 7€
+  distanceCompensation Float?      // 0.22€/km
+  itemCompensation  Float?         // 0.06€/item
+  storeBonus        Float?         // 5.5€ for 3+ stores
+  groupBonus        Float?         // 7€ for grouped delivery
+
+  // Issues
+  hasIssues         Boolean        @default(false)
+  issueDescription  String?
+
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+
+  @@index([shopperId])
+  @@index([status])
+  @@index([deliveredAt])
+}
+
+model DeliveryRoute {
+  id                String   @id @default(cuid())
+  deliveryId        String   @unique
+  delivery          Delivery @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+
+  // Route waypoints
+  waypoints         Json     // [{type: "store", name: "Colruyt", lat, lng, order}, {type: "customer", ...}]
+
+  totalDistance     Float    // in km
+  estimatedDuration Int      // in minutes
+
+  // Optimization
+  optimizedAt       DateTime @default(now())
+
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+}
+
+// ============================================
+// NOTIFICATIONS & REVIEWS
+// ============================================
+
+enum NotificationType {
+  ORDER_CONFIRMATION
+  ORDER_ASSIGNED
+  ORDER_SHOPPING
+  ORDER_READY
+  ORDER_IN_DELIVERY
+  ORDER_DELIVERED
+  PROMOTION_ALERT
+  REFERRAL_REWARD
+  SYSTEM
+}
+
+model Notification {
+  id                String           @id @default(cuid())
+  userId            String
+  user              User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  type              NotificationType
+  title             String
+  message           String
+
+  // Optional links
+  orderId           String?
+  link              String?
+
+  isRead            Boolean          @default(false)
+  readAt            DateTime?
+
+  // Channels
+  sentEmail         Boolean          @default(false)
+  sentSms           Boolean          @default(false)
+  sentPush          Boolean          @default(false)
+
+  createdAt         DateTime         @default(now())
+
+  @@index([userId])
+  @@index([isRead])
+  @@index([createdAt])
+}
+
+model Review {
+  id                String   @id @default(cuid())
+  userId            String
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  orderId           String
+
+  // Ratings (1-5)
+  overallRating     Float
+  productQuality    Float?
+  deliverySpeed     Float?
+  shopperRating     Float?
+
+  comment           String?
+
+  // Response
+  response          String?
+  respondedAt       DateTime?
+
+  isPublic          Boolean  @default(true)
+
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([userId])
+  @@index([orderId])
+  @@index([overallRating])
+}
+
+// ============================================
+// ANALYTICS & LOGS
+// ============================================
+
+model PriceHistory {
+  id                String   @id @default(cuid())
+  productId         String
+  storeId           String
+
+  price             Float
+  pricePerUnit      Float?
+
+  recordedAt        DateTime @default(now())
+
+  @@index([productId, storeId])
+  @@index([recordedAt])
+}
+
+model ActivityLog {
+  id                String   @id @default(cuid())
+  userId            String?
+
+  action            String   // LOGIN, ORDER_PLACED, PRICE_UPDATED, etc.
+  entity            String?  // Order, Product, User, etc.
+  entityId          String?
+
+  details           Json?
+  ipAddress         String?
+  userAgent         String?
+
+  createdAt         DateTime @default(now())
+
+  @@index([userId])
+  @@index([action])
+  @@index([createdAt])
+}
